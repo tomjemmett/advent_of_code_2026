@@ -7,7 +7,7 @@ spec = describe "Day 8" $ do
   (sample, actual) <- runIO day08
 
   it "Sample" $ do
-    sample `shouldBe` ("", "")
+    sample `shouldBe` ("dceacbed", "edebcaac")
 
   it "Actual" $ do
-    actual `shouldBe` ("", "")
+    actual `shouldBe` ("gvhjrvqpmrhjqpmg", "qvrmgjqpmgvhjqpr")
