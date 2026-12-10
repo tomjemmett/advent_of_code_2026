@@ -71,6 +71,7 @@ library
     Common
     Days
     Inputs
+    TimeDay
 
   other-modules:
     Day01
@@ -107,6 +108,7 @@ executable aoc2026
     -rtsopts
     -O2
     -Wno-x-partial
+    -with-rtsopts=-N
 
 test-suite spec
   import: shared-properties

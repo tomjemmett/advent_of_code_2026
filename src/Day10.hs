@@ -1,68 +1,33 @@
-{-# LANGUAGE TemplateHaskell #-}
-
 module Day10 where
 
 import Algorithm.Search
 import Common
-import Control.Lens
+import Control.Monad (guard)
+import Control.Parallel.Strategies (parMap, rseq)
 import Data.List (sort)
 import Data.List.Split (splitOn)
-import Data.Maybe (catMaybes)
-import Data.Vector.Unboxed qualified as V
+import Data.Map.Strict qualified as M
+import Data.Sequence (Seq (..), (|>))
+import Data.Sequence qualified as Seq
+import Data.Set qualified as S
 import Inputs (InputType (..), readInput)
 
-data Grid = Grid
-  { width :: Int,
-    height :: Int,
-    cells :: V.Vector Char
+data Robot = Robot
+  { position :: Point2d,
+    shelter :: Point2d
   }
-  deriving (Eq)
+  deriving (Show, Eq)
 
-instance Show Grid where
-  show (Grid w h cs) =
-    unlines
-      [ [cs V.! (y * w + x) | x <- [0 .. w - 1]]
-      | y <- [0 .. h - 1]
-      ]
-
-fromRows :: [String] -> Grid
-fromRows rows =
-  Grid
-    { width = length (head rows),
-      height = length rows,
-      cells = V.fromList (concat rows)
-    }
-
-(!) :: Grid -> (Int, Int) -> Char
-grid ! (x, y) = cells grid V.! (y * width grid + x)
-
-inBounds :: Grid -> Point2d -> Bool
-inBounds (Grid w h _) (x, y) = x >= 0 && x < w && y >= 0 && y < h
-
-findIndices :: Char -> Grid -> [(Int, Int)]
-findIndices c (Grid w _ cs) =
-  [ (i `mod` w, i `div` w)
-  | i <- V.toList (V.elemIndices c cs)
-  ]
+type Walls = S.Set Point2d
 
 data Region = Region
-  { _grid :: Grid,
-    _robots :: [Point2d],
-    _shelters :: [Point2d]
+  { robots :: [Robot],
+    walls :: Walls
   }
+  deriving (Show)
 
-instance Show Region where
-  show (Region grid robots shelters) =
-    "Robots: "
-      ++ show robots
-      ++ "\n"
-      ++ "Shelters: "
-      ++ show shelters
-      ++ "\n"
-      ++ "Grid: \n"
-      ++ show grid
-
-makeLenses ''Region
+validRobot :: Region -> Point2d -> Bool
+validRobot Region {..} p = p `S.notMember` walls
 
 day10SampleInput, day10ActualInput :: IO (Maybe String)
 day10SampleInput = readInput Sample 10
@@ -75,56 +40,67 @@ day10 = do
   return (s, a)
 
 -- >>> day10
--- Prelude.undefined
+-- (("48384","11424"),("53973319680","1120801500"))
 
 solve :: String -> (String, String)
-solve (parseInput -> regions) = (part1 regions, part2 regions)
+solve (parseInput -> input) = (part1 input, part2 input)
 
 parseInput :: String -> [Region]
 parseInput = map parseGrid . splitOn "\n\n"
 
 parseGrid :: String -> Region
-parseGrid input = Region grid robots shelters
+parseGrid input = Region (zipWith Robot robots shelters) walls
   where
-    grid = fromRows (lines input)
-    robots = sort $ findIndices '@' grid
-    shelters = sort $ findIndices 'S' grid
+    g :: M.Map Char [Point2d]
+    g = M.fromListWith (++) do
+      (r, line) <- zip [0 ..] (lines input)
+      (c, cell) <- zip [0 ..] line
+      return (cell, [(r, c)])
+
+    robots = sort $ g M.! '@'
+    shelters = sort $ g M.! 'S'
+    walls = S.fromList $ g M.! '#'
 
 part1 :: [Region] -> String
-part1 = show . product . map (sum . findShortestPathForAllRobots)
+part1 = show . product . map findShortestPathForRobots
   where
-    findShortestPathForAllRobots :: Region -> [Int]
-    findShortestPathForAllRobots region = map (findShortestPathForRobot region) (region ^. robots)
-
-    findShortestPathForRobot :: Region -> Point2d -> Int
-    findShortestPathForRobot region robot = pathLength
+    findShortestPathForRobots :: Region -> Int
+    findShortestPathForRobots region = sum $ map ((ds M.!) . position) $ robots region
       where
-        Just (pathLength, path) = dijkstraAssoc nfn gfn robot
-        nfn = map (,1) . filter (isValid region) . point2dNeighbours
-        gfn = (`elem` (region ^. shelters))
-        isValid region p = inBounds (region ^. grid) p && not (isObstacle region p)
-        isObstacle region (x, y) = (region ^. grid) ! (x, y) == '#'
+        ds = distanceToShelters region
 
 part2 :: [Region] -> String
-part2 = show . product . map findShortestPathForAllRobots
+part2 = show . product . parMap rseq findShortestPathForRobots
   where
-    findShortestPathForAllRobots :: Region -> Int
-    findShortestPathForAllRobots region = pathLength
+    findShortestPathForRobots :: Region -> Int
+    findShortestPathForRobots region = pathLength
       where
-        Just (pathLength, path) = aStarAssoc nfn hfn gfn (region ^. robots)
-        nfn robots = map (,1) $ catMaybes [moveRobots robots dxy | dxy <- [(0, -1), (0, 1), (-1, 0), (1, 0)]]
-        moveRobots robots (dx, dy) =
-          let next = map moveRobotIfPossible robots
-           in if all (isValid region) next
-                then Just next
-                else Nothing
+        robotsInitalPositions = map position $ robots region
+        ds = distanceToShelters region
+        inShelter !robot = robot `elem` map shelter (robots region)
+
+        Just (pathLength, _) = aStarAssoc nfn hfn gfn robotsInitalPositions
+
+        nfn !robots = map ((,1) . moveRobots robots) [(0, -1), (0, 1), (-1, 0), (1, 0)]
+
+        moveRobots :: [Point2d] -> Point2d -> [Point2d]
+        moveRobots !robots (dx, dy) = if or (zipWith (/=) robots nextRobots) then nextRobots else robots
           where
-            moveRobotIfPossible (x, y) =
-              let p' = (x + dx, y + dy)
-               in if isValid region p'
-                    then p'
-                    else (x, y)
-        hfn robots = maximum $ zipWith manhattanDistance robots (region ^. shelters)
-        gfn = all (`elem` (region ^. shelters))
-        isValid region p = inBounds (region ^. grid) p && not (isObstacle region p)
-        isObstacle region (x, y) = (region ^. grid) ! (x, y) == '#'
+            nextRobots = map moveRobotIfPossible robots
+            moveRobotIfPossible (r, c) = if validRobot region robot' then robot' else (r, c)
+              where
+                robot' = (r + dx, c + dy)
+
+        hfn = maximum . map (ds M.!)
+        gfn = all inShelter
+
+distanceToShelters :: Region -> M.Map Point2d Int
+distanceToShelters Region {..} = M.unions $ map (M.fromList . go S.empty . Seq.singleton . (,0) . shelter) robots
+  where
+    go :: S.Set Point2d -> Seq (Point2d, Int) -> [(Point2d, Int)]
+    go _ Seq.Empty = []
+    go visited ((p, d) :<| rest) = (p, d) : go visited' next
+      where
+        visited' = S.insert p visited
+        neighbours = map (,d + 1) $ filter ((`S.notMember` visited) <&> (`S.notMember` walls)) $ point2dNeighbours p
+        next = rest <> Seq.fromList neighbours

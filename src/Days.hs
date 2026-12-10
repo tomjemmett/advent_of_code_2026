@@ -34,7 +34,7 @@ import Day11 (day11)
 import Day12 (day12)
 import Inputs (InputType (Actual, Sample), downloadInput, readInput)
 import System.Directory (doesFileExist)
-import System.TimeIt (timeIt)
+import TimeDay (timeDay)
 
 days =
   [ day01,
@@ -56,7 +56,7 @@ runDay day = do
   let fn = days !! pred day
 
   ((s1, s2), (a1, a2)) <- fn
-  when (s1 /= "") $ timeIt do
+  when (s1 /= "") $ timeDay do
     putStrLn $ replicate 80 '-'
     putStr $ "Day: " ++ show day
     putStrLn ""
